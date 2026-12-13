@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {createSign,timingSafeEqual} from 'node:crypto';
 import {PACKAGE,PRODUCT,entitlement,issueLease,hash} from './license.mjs';
 const env=process.env;
-const ready=()=>Boolean(env.GOOGLE_SERVICE_ACCOUNT_JSON&&env.SUPABASE_URL&&env.SUPABASE_SERVICE_ROLE_KEY&&env.LEASE_PRIVATE_KEY);
+const ready=()=>Boolean(env.GOOGLE_SERVICE_ACCOUNT_JSON&&env.REGISTRY_URL&&env.LEASE_PRIVATE_KEY);
 let oauth;
 async function googleAuth(){
  if(oauth&&oauth.expires>Date.now()+60000)return oauth.token;
@@ -19,7 +19,11 @@ async function play(path,method='GET',body){
  return r;
 }
 async function record(token,data,access){
- const r=await fetch(env.SUPABASE_URL+'/rest/v1/purchase_registry?on_conflict=token_hash',{method:'POST',headers:{apikey:env.SUPABASE_SERVICE_ROLE_KEY,Authorization:'Bearer '+env.SUPABASE_SERVICE_ROLE_KEY,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({token_hash:hash(token),product_id:PRODUCT,subscription_state:data.subscriptionState,expires_at:access?new Date(access.expiry).toISOString():null,auto_renew:access?.autoRenew??false,order_id:data.latestOrderId??null,verified_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
+ const row={token_hash:hash(token),product_id:PRODUCT,subscription_state:data.subscriptionState,expires_at:access?new Date(access.expiry).toISOString():null,auto_renew:access?.autoRenew??false,order_id:data.latestOrderId??null};
+ const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');const now=Math.floor(Date.now()/1000);
+ const input=enc({alg:'RS256',typ:'JWT'})+'.'+enc({aud:'taploop-registry',iat:now,exp:now+30,record:row});
+ const signer=createSign('RSA-SHA256');signer.update(input);const proof=input+'.'+signer.sign(env.LEASE_PRIVATE_KEY).toString('base64url');
+ const r=await fetch(env.REGISTRY_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof}),signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw new Error('registry');
 }
 const limits=new Map();
